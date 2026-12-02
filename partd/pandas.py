@@ -1,4 +1,5 @@
 from functools import partial
+from io import BytesIO
 import pickle
 
 import pandas as pd
@@ -186,6 +187,20 @@ def serialize(df):
         headers.append(h)
         bytes.append(b)
 
+    if type(df) is not pd.DataFrame and isinstance(df, pd.DataFrame):
+        # Pickle subclass state such as the active geometry. The blocks above
+        # already hold the data, so only record a reference to their manager.
+        state = BytesIO()
+        pickler = pickle.Pickler(state, protocol=pickle.HIGHEST_PROTOCOL)
+        pickler.persistent_id = lambda obj: 'manager' if obj is df._mgr else None
+        try:
+            pickler.dump(df)
+        except Exception:
+            # Local classes and unpickleable metadata can still use the blocks.
+            pass
+        else:
+            headers.append({'subclass': state.getvalue()})
+
     frames = [dumps(headers)] + bytes
     return b''.join(map(frame, frames))
 
@@ -200,16 +215,28 @@ def deserialize(bytes):
     blocks = [block_from_header_bytes(h, b, create_block=not PANDAS_GE_300)
               for (h, b) in zip(headers[2:], bytes[2:])]
     if PANDAS_GE_300:
-        return pd.api.internals.create_dataframe_from_blocks(blocks, axes[1], axes[0])
+        df = pd.api.internals.create_dataframe_from_blocks(blocks, axes[1], axes[0])
     elif PANDAS_GE_210:
-        return pd.DataFrame._from_mgr(create_block_manager_from_blocks(blocks, axes), axes=axes)
+        df = pd.DataFrame._from_mgr(create_block_manager_from_blocks(blocks, axes), axes=axes)
     else:
-        return pd.DataFrame(create_block_manager_from_blocks(blocks, axes))
+        df = pd.DataFrame(create_block_manager_from_blocks(blocks, axes))
+
+    if isinstance(headers[-1], dict) and 'subclass' in headers[-1]:
+        unpickler = pickle.Unpickler(BytesIO(headers[-1]['subclass']))
+        unpickler.persistent_load = lambda key: df._mgr
+        try:
+            return unpickler.load()
+        except Exception:
+            # The reader may not have the writer's subclass or metadata types.
+            pass
+    return df
 
 
 def join(dfs):
     if not dfs:
         return pd.DataFrame()
+    elif len(dfs) == 1 and type(dfs[0]) is not pd.DataFrame:
+        return dfs[0]
     else:
         result = pd.concat(dfs)
         dtypes = {

@@ -5,6 +5,8 @@ import numpy as np
 import pandas as pd
 import pandas.testing as tm
 import os
+import sys
+from threading import Lock
 
 try:
     import pyarrow as pa
@@ -12,6 +14,51 @@ except ImportError:
     pa = None
 
 from partd.pandas import PandasColumns, PandasBlocks, serialize, deserialize
+
+
+class LabeledFrame(pd.DataFrame):
+    _metadata = ['label']
+
+    @property
+    def _constructor(self):
+        return LabeledFrame
+
+
+def test_pandas_blocks_subclass():
+    frame = LabeledFrame({'value': [2, 3]}, index=['a', 'b'])
+    frame.label = 'stations'
+
+    restored = deserialize(serialize(frame))
+    tm.assert_frame_equal(restored, frame)
+    assert restored.label == 'stations'
+
+    with PandasBlocks() as store:
+        store.append({'single': frame, 'parts': frame.iloc[:1]})
+        store.append({'parts': frame.iloc[1:]})
+        single, parts = store.get(['single', 'parts'])
+        tm.assert_frame_equal(single, frame)
+        assert single.label == 'stations'
+        tm.assert_frame_equal(parts, pd.concat([frame.iloc[:1], frame.iloc[1:]]))
+
+
+def test_pandas_blocks_subclass_with_unpickleable_state():
+    class LocalFrame(pd.DataFrame):
+        pass
+
+    labeled = LabeledFrame({'value': [2, 3]})
+    labeled.label = Lock()
+    with PandasBlocks() as store:
+        store.append({'local': LocalFrame(labeled), 'lock': labeled})
+        for restored in store.get(['local', 'lock']):
+            tm.assert_frame_equal(restored, pd.DataFrame(labeled))
+
+
+def test_pandas_blocks_subclass_missing_on_read(monkeypatch):
+    frame = LabeledFrame({'value': [2, 3]})
+    with PandasBlocks() as store:
+        store.append({'frame': frame})
+        monkeypatch.delattr(sys.modules[__name__], 'LabeledFrame')
+        tm.assert_frame_equal(store.get('frame'), pd.DataFrame(frame))
 
 
 df1 = pd.DataFrame({'a': [1, 2, 3],
