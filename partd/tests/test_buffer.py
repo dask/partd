@@ -5,6 +5,8 @@ import pickle
 
 import shutil
 import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 
 def test_partd():
@@ -52,3 +54,36 @@ def test_pickle():
             assert d.fast.data == c.fast.data
             assert hasattr(d, 'slow')
             assert d.slow.path == c.slow.path
+
+
+def test_manual_flush_does_not_discard_concurrent_append():
+    spilling = Event()
+    finish_spill = Event()
+
+    class PausingStore(Dict):
+        def append(self, data, **kwargs):
+            spilling.set()
+            if not finish_spill.wait(timeout=5):
+                raise TimeoutError("test did not release the spill")
+            super().append(data, **kwargs)
+
+    buffer = Buffer(Dict(), PausingStore())
+    buffer.append({'x': b'first'})
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        flush = executor.submit(buffer.flush)
+        try:
+            assert spilling.wait(timeout=5)
+            spill_locked = buffer.lock.locked()
+            append = executor.submit(buffer.append, {'x': b'second'})
+            # Keep the spill paused until a second append has completed if
+            # flush did not claim the lock. This exposes the lost update.
+            if not spill_locked:
+                append.result(timeout=5)
+        finally:
+            finish_spill.set()
+        flush.result(timeout=5)
+        append.result(timeout=5)
+
+    buffer.flush()
+    assert buffer.get('x') == b'firstsecond'
+    assert buffer.memory_usage == 0

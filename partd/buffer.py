@@ -42,7 +42,7 @@ class Buffer(Interface):
 
             while self.memory_usage > self.available_memory:
                 keys = keys_to_flush(self.lengths, 0.1, maxcount=20)
-                self.flush(keys)
+                self._flush(keys)
 
         finally:
             if lock: self.lock.release()
@@ -93,6 +93,11 @@ class Buffer(Interface):
 
         If no keys are given then flush all keys
         """
+        with self.lock:
+            self._flush(keys)
+
+    def _flush(self, keys):
+        # The caller holds the buffer lock across the whole tier transfer.
         if keys is None:
             keys = list(self.lengths)
 
