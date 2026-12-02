@@ -176,6 +176,10 @@ def serialize(df):
 
     Uses Pandas blocks, snappy, and blosc to deconstruct an array into bytes
     """
+    if type(df) is not pd.DataFrame and isinstance(df, pd.DataFrame):
+        # Subclasses can keep state such as the active geometry outside the blocks.
+        return frame(dumps(df))
+
     col_header, col_bytes = index_to_header_bytes(df.columns)
     ind_header, ind_bytes = index_to_header_bytes(df.index)
     headers = [col_header, ind_header]
@@ -194,6 +198,9 @@ def deserialize(bytes):
     """ Deserialize and decompress bytes back to a pandas DataFrame """
     frames = list(framesplit(bytes))
     headers = pickle.loads(frames[0])
+    if isinstance(headers, pd.DataFrame):
+        return headers
+
     bytes = frames[1:]
     axes = [index_from_header_bytes(headers[0], bytes[0]),
             index_from_header_bytes(headers[1], bytes[1])]
@@ -210,6 +217,8 @@ def deserialize(bytes):
 def join(dfs):
     if not dfs:
         return pd.DataFrame()
+    elif len(dfs) == 1 and type(dfs[0]) is not pd.DataFrame:
+        return dfs[0]
     else:
         result = pd.concat(dfs)
         dtypes = {

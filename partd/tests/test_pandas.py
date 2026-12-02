@@ -14,6 +14,31 @@ except ImportError:
 from partd.pandas import PandasColumns, PandasBlocks, serialize, deserialize
 
 
+class LabeledFrame(pd.DataFrame):
+    _metadata = ['label']
+
+    @property
+    def _constructor(self):
+        return LabeledFrame
+
+
+def test_pandas_blocks_subclass():
+    frame = LabeledFrame({'value': [2, 3]}, index=['a', 'b'])
+    frame.label = 'stations'
+
+    restored = deserialize(serialize(frame))
+    tm.assert_frame_equal(restored, frame)
+    assert restored.label == 'stations'
+
+    with PandasBlocks() as store:
+        store.append({'single': frame, 'parts': frame.iloc[:1]})
+        store.append({'parts': frame.iloc[1:]})
+        single, parts = store.get(['single', 'parts'])
+        tm.assert_frame_equal(single, frame)
+        assert single.label == 'stations'
+        tm.assert_frame_equal(parts, pd.concat([frame.iloc[:1], frame.iloc[1:]]))
+
+
 df1 = pd.DataFrame({'a': [1, 2, 3],
                     'b': [1., 2., 3.],
                     'c': ['x', 'y', 'x']}, columns=['a', 'b', 'c'],
