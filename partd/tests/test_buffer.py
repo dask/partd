@@ -52,3 +52,33 @@ def test_pickle():
             assert d.fast.data == c.fast.data
             assert hasattr(d, 'slow')
             assert d.slow.path == c.slow.path
+
+
+def test_del_flushes_to_slow(tmp_path):
+    slow_path = str(tmp_path / "slow_store")
+    slow = File(slow_path)
+    buf = Buffer(Dict(), slow, available_memory=1e6)
+    buf.append({'x': b'hello', 'y': b'world'})
+    assert slow.get(['x', 'y']) == [b'', b'']
+
+    del buf
+    import gc
+    gc.collect()
+
+    assert slow.get(['x', 'y']) == [b'hello', b'world']
+    slow.drop()
+
+
+def test_drop_clears_lengths_and_memory_usage():
+    fast = Dict()
+    slow = Dict()
+    buf = Buffer(fast, slow, available_memory=1e6)
+    buf.append({'x': b'12345'})
+    assert buf.memory_usage == 5
+    buf.drop()
+    assert buf.memory_usage == 0
+    assert not buf.lengths
+    del buf
+    import gc
+    gc.collect()
+    assert slow.get('x') == b''

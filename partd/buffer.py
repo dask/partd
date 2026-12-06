@@ -74,11 +74,20 @@ class Buffer(Interface):
 
     def drop(self):
         self._iset_seen.clear()
+        self.lengths.clear()
+        self.memory_usage = 0
         self.fast.drop()
         self.slow.drop()
 
     def __exit__(self, *args):
         self.drop()
+
+    def __del__(self):
+        if getattr(self, "lengths", None):
+            try:
+                self.flush()
+            except OSError:
+                pass
 
     def flush(self, keys=None, block=None):
         """ Flush keys to disk
@@ -95,6 +104,8 @@ class Buffer(Interface):
         """
         if keys is None:
             keys = list(self.lengths)
+        if not keys:
+            return
 
         self.slow.append(dict(zip(keys, self.fast.get(keys))))
         self.fast.delete(keys)
